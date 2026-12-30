@@ -186,6 +186,17 @@ body {
 .warn a { color: var(--accent-cool); font-weight: 700; text-decoration: none; }
 .warn-none { font-size: 0.75rem; color: var(--text-secondary); padding: 2px 0 8px; border-bottom: 1px solid var(--border); margin-bottom: 4px; }
 
+.diag {
+    flex-shrink: 0;
+    font-size: 0.72rem; line-height: 1.35;
+    color: var(--text-secondary);
+    background: var(--bg-secondary);
+    border: 1px dashed var(--accent-warm);
+    border-radius: 6px;
+    padding: 6px 9px;
+    max-height: 5.5em; overflow: hidden;
+}
+
 /* CHART */
 .chart-wrap { flex: 1; min-height: 0; position: relative; }
 #weatherChart { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: pan-x; }
@@ -228,6 +239,8 @@ body {
     <button class="tab" data-page="2">Chart</button>
     <button class="tab" data-page="3">15 Day</button>
 </div>
+
+<div class="diag" id="diag" hidden></div>
 
 <div class="pager" id="pager">
     <section class="page">
@@ -392,8 +405,27 @@ function askPosition(highAccuracy, ms) {
     }), ms + 3000, 'location');
 }
 
+// Inside the Android app, ask Android directly: it answers at once with a recent position
+// and only waits for a fresh one when the last is over 10 minutes old.
+function appPosition() {
+    return withTimeout(new Promise((resolve, reject) => {
+        const id = 'r' + (++bridgeId);
+        bridgeWaits[id] = {
+            resolve: text => {
+                try {
+                    const p = JSON.parse(text);
+                    resolve({ coords: { latitude: p.lat, longitude: p.lon, accuracy: p.acc }, age: p.age });
+                } catch (e) { reject(new Error('unreadable location')); }
+            },
+            reject
+        };
+        window.AVPBridge.getLocation(id, 10 * 60 * 1000);
+    }), 16000, 'location');
+}
+
 // Quick rough fix first (phone masts and wifi), then GPS if that fails
 async function getPosition() {
+    if (window.AVPBridge && window.AVPBridge.getLocation) return appPosition();
     try {
         return await askPosition(false, 8000);
     } catch (e) {
@@ -918,6 +950,17 @@ requestAnimationFrame(() => {
 });
 setMode(store.get('wd_mode', 'name'));
 refresh();
+
+// If the app crashed or was restarted last time, say why (tap to hide)
+try {
+    const note = window.AVPBridge && window.AVPBridge.lastCrash ? window.AVPBridge.lastCrash() : '';
+    if (note) {
+        const d = document.getElementById('diag');
+        d.textContent = 'Last time: ' + note.split('\n').slice(0, 3).join(' ') + ' (tap to hide)';
+        d.hidden = false;
+        d.addEventListener('click', () => { d.hidden = true; });
+    }
+} catch (e) {}
 </script>
 </body>
 </html>
