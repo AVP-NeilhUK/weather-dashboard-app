@@ -197,6 +197,25 @@ body {
     max-height: 5.5em; overflow: hidden;
 }
 
+/* PULL TO REFRESH: a round button slides down from the top and turns as you pull */
+.ptr {
+    position: fixed; left: 50%; top: 0; z-index: 50;
+    width: 40px; height: 40px; margin-left: -20px;
+    border-radius: 50%;
+    background: var(--bg-secondary);
+    border: 2px solid var(--border);
+    color: var(--text-secondary);
+    display: flex; align-items: center; justify-content: center;
+    font-size: 1.2rem;
+    transform: translateY(-60px);
+    pointer-events: none;
+}
+.ptr.ready { color: var(--accent-cool); border-color: var(--accent-cool); }
+.ptr.settle { transition: transform 0.25s ease; }
+.ptr.spin span { animation: ptrspin 0.8s linear infinite; }
+.ptr span { display: inline-block; }
+@keyframes ptrspin { to { transform: rotate(360deg); } }
+
 /* CHART */
 .chart-wrap { flex: 1; min-height: 0; position: relative; }
 #weatherChart { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: pan-x; }
@@ -210,6 +229,8 @@ body {
 </style>
 </head>
 <body data-theme="dark">
+
+<div class="ptr" id="ptr"><span>⟳</span></div>
 
 <div class="topbar">
     <div class="loc-wrap">
@@ -939,6 +960,72 @@ document.addEventListener('visibilitychange', () => {
 });
 window.addEventListener('online', refresh);
 setInterval(() => { if (document.visibilityState === 'visible') refresh(); }, 10 * 60 * 1000);
+
+/* PULL TO REFRESH
+   Pull down anywhere while the list under your finger is already at its top.
+   Only mostly-vertical pulls count, so sideways swipes still change page. */
+(function () {
+    const ptr = document.getElementById('ptr');
+    const icon = ptr.querySelector('span');
+    const TRIGGER = 80, MAX = 120;
+    let startX = 0, startY = 0, pull = 0, active = false, decided = false, busyPull = false;
+
+    function place(y) {
+        const top = Math.min(y, MAX);
+        ptr.style.transform = `translateY(${top - 60 + 10}px)`;
+        icon.style.transform = `rotate(${Math.round(top * 3)}deg)`;
+        ptr.classList.toggle('ready', y >= TRIGGER);
+    }
+    function hide() {
+        ptr.classList.add('settle');
+        ptr.classList.remove('ready', 'spin');
+        ptr.style.transform = 'translateY(-60px)';
+        setTimeout(() => ptr.classList.remove('settle'), 260);
+    }
+    function atTop(el) {
+        for (let n = el; n && n !== document.body; n = n.parentElement) {
+            if (n.classList && n.classList.contains('page-body') && n.scrollTop > 0) return false;
+        }
+        return true;
+    }
+
+    document.addEventListener('touchstart', e => {
+        if (busyPull || e.touches.length !== 1) return;
+        const t = e.touches[0];
+        if (!atTop(e.target) || e.target.closest('input')) return;
+        startX = t.clientX; startY = t.clientY; pull = 0;
+        active = true; decided = false;
+    }, { passive: true });
+
+    document.addEventListener('touchmove', e => {
+        if (!active) return;
+        const t = e.touches[0];
+        const dx = t.clientX - startX, dy = t.clientY - startY;
+        if (!decided) {
+            if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return;
+            decided = true;
+            if (dy <= 0 || Math.abs(dy) < Math.abs(dx) * 1.5) { active = false; return; }
+            ptr.classList.remove('settle');
+        }
+        pull = dy * 0.6;   // a little resistance, so it feels like pulling
+        place(pull);
+    }, { passive: true });
+
+    async function release() {
+        if (!active) return;
+        active = false;
+        if (pull < TRIGGER) { hide(); return; }
+        busyPull = true;
+        ptr.classList.add('settle', 'spin');
+        icon.style.transform = '';
+        ptr.style.transform = 'translateY(14px)';
+        try { await refresh(); } catch (e) {}
+        busyPull = false;
+        hide();
+    }
+    document.addEventListener('touchend', release, { passive: true });
+    document.addEventListener('touchcancel', () => { if (active) { active = false; hide(); } }, { passive: true });
+})();
 
 /* STARTUP */
 applyTheme(store.get('wd_theme', 'dark'));
